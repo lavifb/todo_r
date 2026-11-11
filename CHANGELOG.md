@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- ### Security -->
 
 ## [Unreleased]
+### Changed
+- Updated to Rust 2024 edition (minimum Rust 1.85)
+- Migrated from `failure` to `anyhow`/`thiserror`, `clap` 2 to `clap` 4, `ansi_term` to `nu-ansi-term`
+- Replaced `atty` and `lazy_static` with standard library equivalents
+- Updated `config`, `env_logger`, `dialoguer`, `dirs` and `criterion`
+- `.todor` and global config files are now parsed as JSON5 instead of Hjson
+
+### Fixed
+- Deleting a TODO no longer strips the file's trailing newline or converts `\r\n` line endings to `\n`
+- Deleting a TODO now edits the file in place, so its permissions, owner, symlinks and hard links are kept, and an existing `<name>.tmp` file is no longer overwritten
 
 ## v0.7.3 (2020-01-17)
 ### Added

@@ -9,42 +9,42 @@ mod remover;
 pub mod todo;
 
 pub mod errors {
-    use failure::Fail;
+    use thiserror::Error;
 
     /// Custom Errors for TodoR
-    #[derive(Debug, Fail)]
+    #[derive(Debug, Error)]
     pub enum TodoRError {
         /// Error for when provided file path is a directory.
-        #[fail(display = "'{}' is a directory", filepath)]
+        #[error("'{filepath}' is a directory")]
         InputIsDir { filepath: String },
         /// Error for when provided file cannot be accessed for some reason.
-        #[fail(display = "cannot access '{}'", filepath)]
+        #[error("cannot access '{filepath}'")]
         CannotAccessFile { filepath: String },
         /// Error for when provided file extension is not supported.
-        #[fail(display = "'{}' is an invalid extension", ext)]
+        #[error("'{ext}' is an invalid extension")]
         InvalidExtension { ext: String },
         /// Error for when provided filepath for modification is not tracked.
-        #[fail(display = "'{}' is not a tracked file", filepath)]
+        #[error("'{filepath}' is not a tracked file")]
         FileNotTracked { filepath: String },
         /// Error for when provided TODO line is not found.
-        #[fail(display = "TODO comment not found in line {}", line)]
+        #[error("TODO comment not found in line {line}")]
         TodoNotFound { line: usize },
         /// Error for when provided default file extension is not supported.
-        #[fail(display = "'{}' is an invalid default extension", ext)]
+        #[error("'{ext}' is an invalid default extension")]
         InvalidDefaultExtension { ext: String },
         /// Error for invalid config file.
-        #[fail(display = "invalid config file: {}", message)]
+        #[error("invalid config file: {message}")]
         InvalidConfigFile { message: String },
         /// Error for invalid ignore path.
-        #[fail(display = "invalid ignore path: {}", message)]
+        #[error("invalid ignore path: {message}")]
         InvalidIgnorePath { message: String },
         /// Error for unsupported output format.
-        #[fail(display = "invalid output format: {}", message)]
+        #[error("invalid output format: {message}")]
         InvalidOutputFormat { message: String },
     }
 }
 
-use failure::Error;
+use anyhow::Error;
 use log::debug;
 use serde::ser::{Serialize, SerializeSeq, Serializer};
 use std::borrow::Cow;
@@ -54,7 +54,7 @@ use std::path::Path;
 
 use crate::comments::CommentTypes;
 use crate::configs::TodoRConfigFileSerial;
-use crate::display::{write_file_todos, TodoRStyles};
+use crate::display::{TodoRStyles, write_file_todos};
 use crate::errors::TodoRError;
 use crate::maps::CommentRegexMultiMap;
 use crate::parser::{parse_content, parse_content_with_filter};
@@ -81,20 +81,17 @@ pub struct TodoRBuilder {
     override_default_ext: Option<String>,
     override_styles: Option<TodoRStyles>,
     // Config from files. Parameters with override_ override inner_config.
-    inner_config: config::Config,
+    inner_config: config::ConfigBuilder<config::builder::DefaultState>,
 }
 
 impl TodoRBuilder {
     /// Creates TodoRBuilder using the default configuration.
     pub fn new() -> TodoRBuilder {
         let mut builder = TodoRBuilder::default();
-        builder
-            .inner_config
-            .merge(config::File::from_str(
-                DEFAULT_CONFIG,
-                config::FileFormat::Json,
-            ))
-            .unwrap();
+        builder.add_config_source(config::File::from_str(
+            DEFAULT_CONFIG,
+            config::FileFormat::Json,
+        ));
 
         builder
     }
@@ -106,12 +103,13 @@ impl TodoRBuilder {
 
     /// Consumes self and builds TodoR.
     pub fn build(self) -> Result<TodoR, Error> {
-        let config_struct: TodoRConfigFileSerial =
-            self.inner_config
-                .try_into()
-                .map_err(|err| TodoRError::InvalidConfigFile {
-                    message: err.to_string(),
-                })?;
+        let config_struct: TodoRConfigFileSerial = self
+            .inner_config
+            .build()
+            .and_then(|c| c.try_deserialize())
+            .map_err(|err| TodoRError::InvalidConfigFile {
+                message: err.to_string(),
+            })?;
         debug!("configuration successfully loaded");
 
         let mut tags = self
@@ -133,7 +131,7 @@ impl TodoRBuilder {
             .default_comments
             .into_iter()
             // Iter over config comment types
-            .chain(config_struct.comments.into_iter())
+            .chain(config_struct.comments)
         {
             let (config_ext, config_exts, comment_types) = comment_config.break_apart();
             let exts = config_exts.into_iter().flatten().chain(config_ext);
@@ -159,8 +157,7 @@ impl TodoRBuilder {
 
     /// Adds config file for TodoR.
     pub fn add_config_file(&mut self, config_path: impl AsRef<Path>) -> Result<&mut Self, Error> {
-        self.inner_config
-            .merge(config::File::from(config_path.as_ref()))?;
+        self.add_config_source(config::File::from(config_path.as_ref()));
         Ok(self)
     }
 
@@ -170,10 +167,16 @@ impl TodoRBuilder {
         config_path: impl AsRef<Path>,
         format: config::FileFormat,
     ) -> Result<&mut Self, Error> {
-        let mut merge_file = config::File::from(config_path.as_ref());
-        merge_file = merge_file.format(format);
-        self.inner_config.merge(merge_file)?;
+        self.add_config_source(config::File::from(config_path.as_ref()).format(format));
         Ok(self)
+    }
+
+    /// Layers a config source on top of the existing configuration.
+    fn add_config_source<S>(&mut self, source: S)
+    where
+        S: config::Source + Send + Sync + 'static,
+    {
+        self.inner_config = std::mem::take(&mut self.inner_config).add_source(source);
     }
 
     /// Adds tag for TodoR to look for without overriding tags from config files.
@@ -305,7 +308,7 @@ impl TodoR {
     }
 
     /// Returns all tracked files even if they have no TODOs
-    pub fn get_all_tracked_files<'b>(&'b self) -> Vec<&'b str> {
+    pub fn get_all_tracked_files(&self) -> Vec<&str> {
         self.todo_files
             .iter()
             .map(|tf| tf.filepath.to_str().unwrap())
@@ -374,8 +377,8 @@ impl TodoR {
         let file = File::open(filepath)?;
         let mut file_reader = BufReader::new(file);
         todo_file.set_todos(match pred {
-            Some(p) => parse_content_with_filter(&mut file_reader, &parser_regexs, p)?,
-            None => parse_content(&mut file_reader, &parser_regexs)?,
+            Some(p) => parse_content_with_filter(&mut file_reader, parser_regexs, p)?,
+            None => parse_content(&mut file_reader, parser_regexs)?,
         });
 
         debug!(
@@ -394,7 +397,7 @@ impl TodoR {
         let mut content_buf = Cursor::new(content);
         let parser_regexs = self.config.ext_to_regexs.get(ext, &self.config.tags);
 
-        todo_file.set_todos(parse_content(&mut content_buf, &parser_regexs)?);
+        todo_file.set_todos(parse_content(&mut content_buf, parser_regexs)?);
 
         self.todo_files.push(todo_file);
         Ok(())
@@ -413,7 +416,7 @@ impl TodoR {
     /// Writes TODOs to out_buffer.
     pub fn write_todos(&self, out_buffer: &mut impl Write) -> Result<(), Error> {
         for todo_file in &self.todo_files {
-            write_file_todos(out_buffer, &todo_file, &self.config.styles)?;
+            write_file_todos(out_buffer, todo_file, &self.config.styles)?;
         }
 
         Ok(())
@@ -428,7 +431,7 @@ impl TodoR {
     ) -> Result<(), Error> {
         for todo_file in &self.todo_files {
             if todo_file.filepath == filepath {
-                write_file_todos(out_buffer, &todo_file, &self.config.styles)?;
+                write_file_todos(out_buffer, todo_file, &self.config.styles)?;
                 break;
             }
         }
@@ -437,15 +440,15 @@ impl TodoR {
     }
 
     /// Returns an iterator that Iterates over tracked TODOs along with the
-    pub fn iter(&self) -> impl Iterator<Item = PathedTodo> {
+    pub fn iter(&self) -> impl Iterator<Item = PathedTodo<'_>> {
         self.todo_files.iter().flatten()
     }
 
     /// Deletes TODO line from given filepath corresponding to the given index.
     pub fn remove_todo(&mut self, filepath: &Path, todo_index: usize) -> Result<(), Error> {
-        for mut todo_file in &mut self.todo_files {
+        for todo_file in &mut self.todo_files {
             if filepath == todo_file.filepath {
-                remover::remove_todo_by_index(&mut todo_file, todo_index)?;
+                remover::remove_todo_by_index(todo_file, todo_index)?;
                 return Ok(());
             }
         }
@@ -458,9 +461,9 @@ impl TodoR {
 
     /// Deletes TODO line from given filepath corresponding to the given line.
     pub fn remove_todo_line(&mut self, filepath: &Path, line: usize) -> Result<(), Error> {
-        for mut todo_file in &mut self.todo_files {
+        for todo_file in &mut self.todo_files {
             if filepath == todo_file.filepath {
-                remover::remove_todo_by_line(&mut todo_file, line)?;
+                remover::remove_todo_by_line(todo_file, line)?;
 
                 return Ok(());
             }

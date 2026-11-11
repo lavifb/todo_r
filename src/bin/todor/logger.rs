@@ -1,4 +1,5 @@
 use env_logger::fmt::Formatter;
+use env_logger::fmt::style::{AnsiColor, Style};
 use log::Record;
 use std::io::Write;
 
@@ -16,18 +17,17 @@ pub fn init_logger(verbose: bool) {
 }
 
 fn todor_fmt(buf: &mut Formatter, record: &Record) -> std::io::Result<()> {
-    let mut style = buf.style();
-
-    match record.level() {
-        log::Level::Error => style.set_color(env_logger::fmt::Color::Red),
-        log::Level::Warn => style.set_color(env_logger::fmt::Color::Yellow),
-        _ => style.set_color(env_logger::fmt::Color::White),
+    let color = match record.level() {
+        log::Level::Error => AnsiColor::Red,
+        log::Level::Warn => AnsiColor::Yellow,
+        _ => AnsiColor::White,
     };
+    let style = Style::new().fg_color(Some(color.into()));
 
     let log_prefix = match record.module_path() {
         Some(mod_path) => format!("[{} {}]", mod_path, record.level()),
         None => format!("[{}]", record.level()),
     };
 
-    writeln!(buf, "{}: {}", style.value(log_prefix), record.args())
+    writeln!(buf, "{style}{log_prefix}{style:#}: {}", record.args())
 }

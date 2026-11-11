@@ -1,8 +1,8 @@
 // Module for displaying output
 
-use ansi_term::Style;
-use failure::Error;
+use anyhow::Error;
 use log::debug;
+use nu_ansi_term::Style;
 use std::io::Write;
 
 use crate::maps::FallbackHashMap;

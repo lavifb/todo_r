@@ -62,9 +62,9 @@ impl SingleLineComment {
     }
 }
 
-impl Into<CommentType> for SingleLineComment {
-    fn into(self) -> CommentType {
-        CommentType::SingleLine(self)
+impl From<SingleLineComment> for CommentType {
+    fn from(val: SingleLineComment) -> Self {
+        CommentType::SingleLine(val)
     }
 }
 
@@ -88,9 +88,9 @@ impl BlockComment {
     }
 }
 
-impl Into<CommentType> for BlockComment {
-    fn into(self) -> CommentType {
-        CommentType::Block(self)
+impl From<BlockComment> for CommentType {
+    fn from(val: BlockComment) -> Self {
+        CommentType::Block(val)
     }
 }
 
@@ -133,7 +133,7 @@ impl CommentTypes {
     }
 
     /// Returns an iterator over all of the comment types in the struct.
-    pub fn iter(&self) -> std::slice::Iter<CommentType> {
+    pub fn iter(&self) -> std::slice::Iter<'_, CommentType> {
         self.into_iter()
     }
 }

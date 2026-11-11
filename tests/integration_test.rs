@@ -6,11 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn dir_sep() -> &'static str {
-    if cfg!(windows) {
-        "\\"
-    } else {
-        "/"
-    }
+    if cfg!(windows) { "\\" } else { "/" }
 }
 
 fn todor() -> Command {

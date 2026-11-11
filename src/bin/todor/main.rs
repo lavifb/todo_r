@@ -6,20 +6,19 @@ mod logger;
 mod select;
 mod walk;
 
-use atty;
 use clap::ArgMatches;
 // use env_logger;
-use failure::{format_err, Error};
+use anyhow::{Error, anyhow as format_err};
 use ignore::overrides::OverrideBuilder;
 use log::*;
 use std::env::current_dir;
 use std::fs::File;
-use std::io::{stdin, Read};
+use std::io::{IsTerminal, Read, stdin};
 use std::path::Path;
 
+use todo_r::TodoRBuilder;
 use todo_r::format::ReportFormat;
 use todo_r::todo::Todo;
-use todo_r::TodoRBuilder;
 
 use self::clap_app::build_cli;
 use self::global_config::load_global_config;
@@ -31,7 +30,7 @@ use self::walk::build_walker;
 fn main() {
     let matches = build_cli().get_matches();
 
-    let verbose: bool = matches.is_present("VERBOSE");
+    let verbose = matches.get_flag("VERBOSE");
     // Set up log output
     init_logger(verbose);
 
@@ -57,48 +56,63 @@ fn run(matches: &ArgMatches) -> Result<i32, Error> {
     // Search for global config file
     load_global_config(&mut builder)?;
 
-    if let Some(config_path) = matches.value_of("CONFIG") {
+    if let Some(config_path) = matches.get_one::<String>("CONFIG").map(String::as_str) {
         builder.add_config_file(Path::new(config_path))?;
     };
 
-    if let Some(tags_iter) = matches.values_of("TAGS") {
+    if let Some(tags_iter) = matches
+        .get_many::<String>("TAGS")
+        .map(|v| v.map(String::as_str))
+    {
         builder.add_tags(tags_iter);
     }
 
-    if let Some(tags_iter) = matches.values_of("OVERRIDE_TAGS") {
+    if let Some(tags_iter) = matches
+        .get_many::<String>("OVERRIDE_TAGS")
+        .map(|v| v.map(String::as_str))
+    {
         builder.add_override_tags(tags_iter);
     }
 
-    if matches.is_present("NOSTYLE") {
+    if matches.get_flag("NOSTYLE") {
         builder.set_no_style();
     }
 
     let curr_dir = current_dir()?;
     let mut ignore_builder = OverrideBuilder::new(&curr_dir);
-    if let Some(ignore_paths_iter) = matches.values_of("IGNORE") {
+    if let Some(ignore_paths_iter) = matches
+        .get_many::<String>("IGNORE")
+        .map(|v| v.map(String::as_str))
+    {
         for ignore_path in ignore_paths_iter {
             ignore_builder.add(&format!("!{}", ignore_path))?;
         }
     }
 
-    let pred = if let Some(users_iter) = matches.values_of("USER") {
+    let pred = if let Some(users_iter) = matches
+        .get_many::<String>("USER")
+        .map(|v| v.map(String::as_str))
+    {
         let users: Vec<&str> = users_iter.collect();
-        Some(move |t: &Todo| users.iter().any(|u| t.tags_user(*u)))
+        Some(move |t: &Todo| users.iter().any(|u| t.tags_user(u)))
     } else {
         None
     };
 
     let mut todor;
-    if let Some(ext) = matches.value_of("EXT") {
+    if let Some(ext) = matches.get_one::<String>("EXT").map(String::as_str) {
         todor = builder.build()?;
-        if atty::isnt(atty::Stream::Stdin) {
+        if !stdin().is_terminal() {
             let mut buffer = String::new();
             stdin().read_to_string(&mut buffer).unwrap();
 
             todor.find_todos(&buffer, ext)?;
         }
     } else {
-        match matches.values_of("FILE") {
+        match matches
+            .get_many::<String>("FILE")
+            .map(|v| v.map(String::as_str))
+        {
             Some(files) => {
                 let ignores = ignore_builder.build()?;
                 todor = builder.build()?;
@@ -136,9 +150,9 @@ fn run(matches: &ArgMatches) -> Result<i32, Error> {
         }
     }
 
-    if matches.is_present("DELETE_MODE") {
+    if matches.get_flag("DELETE_MODE") {
         run_delete(&mut todor)?;
-    } else if let Some(format) = matches.value_of("FORMAT") {
+    } else if let Some(format) = matches.get_one::<String>("FORMAT").map(String::as_str) {
         let report_format = match format {
             "json" => ReportFormat::Json,
             "prettyjson" => ReportFormat::JsonPretty,
@@ -154,7 +168,7 @@ fn run(matches: &ArgMatches) -> Result<i32, Error> {
         todor.print_todos();
     }
 
-    if matches.is_present("CHECK") && todor.num_todos() > 0 {
+    if matches.get_flag("CHECK") && todor.num_todos() > 0 {
         return Ok(1);
     }
 

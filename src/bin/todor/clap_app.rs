@@ -1,4 +1,4 @@
-use clap::{App, Arg};
+use clap::{Arg, ArgAction, Command, builder::PossibleValuesParser};
 
 #[cfg(windows)]
 macro_rules! global_config_path {
@@ -13,21 +13,22 @@ macro_rules! global_config_path {
     };
 }
 
-pub fn build_cli() -> App<'static, 'static> {
-    App::new("Todo_r")
+pub fn build_cli() -> Command {
+    Command::new("Todo_r")
         .version(env!("CARGO_PKG_VERSION"))
         .author("Lavi Blumberg <lavifb@gmail.com>")
         .about("Lists TODO comments in code.")
         .arg(
-            Arg::with_name("FILE")
-                .multiple(true)
+            Arg::new("FILE")
+                .num_args(1..)
+                .action(ArgAction::Append)
                 .help("Sets todor to only search in provided files."),
         )
         .arg(
-            Arg::with_name("CONFIG")
-                .short("c")
+            Arg::new("CONFIG")
+                .short('c')
                 .long("config")
-                .takes_value(true)
+                .num_args(1)
                 .help("Takes config from file.")
                 .long_help(concat!(
                     "Takes configuration from file. This file should be in a JSON format and \
@@ -37,86 +38,89 @@ pub fn build_cli() -> App<'static, 'static> {
                     \n\n\
                     You can also set a global config file at `",
                     global_config_path!(),
-                    "`.")
-                )
+                    "`."
+                )),
         )
         .arg(
-            Arg::with_name("NOSTYLE")
-                .short("s")
+            Arg::new("NOSTYLE")
+                .action(ArgAction::SetTrue)
+                .short('s')
                 .long("no-style")
                 .help("Prints output with no ANSI colors or styles."),
         )
         .arg(
-            Arg::with_name("TAGS")
-                .short("t")
+            Arg::new("TAGS")
+                .short('t')
                 .long("tag")
-                .takes_value(true)
-                .multiple(true)
+                .num_args(1..)
+                .action(ArgAction::Append)
                 .help("Additional TODO tags to search for.")
                 .long_help(
                     "Adds additional tags to search for over the ones provided by default and any \
                     config files. \nFor example, to add MAYB and NOW tags to your search, use \n\n\
                     \t> todor -t mayb now\n\n\
-                    to find them. This will also find tags defined in any config files."
+                    to find them. This will also find tags defined in any config files.",
                 ),
         )
         .arg(
-            Arg::with_name("OVERRIDE_TAGS")
-                .short("T")
+            Arg::new("OVERRIDE_TAGS")
+                .short('T')
                 .long("override-tag")
-                .takes_value(true)
-                .multiple(true)
+                .num_args(1..)
+                .action(ArgAction::Append)
                 .help("Overrides default TODO tags to only search custom ones.")
                 .long_help(
                     "Works the same as `-t` except tags in default and config are not searched for.\
-                    Thus, only tags explicitly passed after this flag are considered."
+                    Thus, only tags explicitly passed after this flag are considered.",
                 ),
         )
         .arg(
-            Arg::with_name("USER")
-                .short("u")
+            Arg::new("USER")
+                .short('u')
                 .long("user")
-                .takes_value(true)
-                .multiple(true)
+                .num_args(1..)
+                .action(ArgAction::Append)
                 .help("Filter TODOs to only feature ones that are tagged with users.")
                 .long_help(
                     "Only searches for TODOs that include provided users.\n\
                     For example, to only print TODOs with user1 and user2, use \n\n\
-                    \t> todor -u user1 user2\n\n"
+                    \t> todor -u user1 user2\n\n",
                 ),
         )
         .arg(
-            Arg::with_name("IGNORE")
-                .short("i")
+            Arg::new("IGNORE")
+                .short('i')
                 .long("ignore")
-                .takes_value(true)
-                .multiple(true)
+                .num_args(1..)
+                .action(ArgAction::Append)
                 .help("Files to be ignored."),
         )
         .arg(
-            Arg::with_name("VERBOSE")
-                .short("v")
+            Arg::new("VERBOSE")
+                .action(ArgAction::SetTrue)
+                .short('v')
                 .long("verbose")
                 .help("Provide verbose output."),
         )
         .arg(
-            Arg::with_name("CHECK")
+            Arg::new("CHECK")
+                .action(ArgAction::SetTrue)
                 .long("check")
                 .help("Exits nicely only if no TODO comments are found."),
         )
         .arg(
-            Arg::with_name("FORMAT")
-                .short("f")
+            Arg::new("FORMAT")
+                .short('f')
                 .long("format")
-                .takes_value(true)
-                .possible_values(&[
+                .num_args(1)
+                .value_parser(PossibleValuesParser::new([
                     "json",
                     "prettyjson",
                     "markdown",
                     "usermarkdown",
                     "csv",
                     "default",
-                ])
+                ]))
                 .help("Outputs in specified format.")
                 .long_help(
                     "Outputs in specified format. The following formats are supported:\n\n\
@@ -125,35 +129,36 @@ pub fn build_cli() -> App<'static, 'static> {
                     markdown: Markdown tables with a table for each tag type\n\
                     usermarkdown: Markdown tables for each user\n\
                     csv: Comma separated values table\n\
-                    default: regular output with no ANSI colors for "
+                    default: regular output with no ANSI colors for ",
                 ),
         )
         .arg(
-            Arg::with_name("DELETE_MODE")
-                .short("d")
+            Arg::new("DELETE_MODE")
+                .action(ArgAction::SetTrue)
+                .short('d')
                 .long("delete")
                 .conflicts_with("FORMAT")
                 .help("Interactive delete mode.")
                 .long_help(
                     "Runs todor and lets you delete TODO comments interactively. First you select \
-                    which file to delete from and then pick which comment to delete."
+                    which file to delete from and then pick which comment to delete.",
                 ),
         )
         .arg(
-            Arg::with_name("EXT")
-                .short("e")
+            Arg::new("EXT")
+                .short('e')
                 .long("ext")
-                .takes_value(true)
+                .num_args(1)
                 .conflicts_with("DELETE_MODE")
                 .help("Reads piped content as if it has the provided extention.")
                 .long_help(
                     "Reads piped content as if it has the provided extention. For example, \n\n\
                     \t> cat test.rs | todor -e rs\n\n\
-                    will take the piped output from cat and read using the .rs comment styles."
+                    will take the piped output from cat and read using the .rs comment styles.",
                 ),
         )
         .subcommand(
-            App::new("init")
+            Command::new("init")
                 .about("Creates .todor config file and defines a todor workspace.")
                 .author("Lavi Blumberg <lavifb@gmail.com>"),
         )

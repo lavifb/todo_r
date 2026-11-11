@@ -19,12 +19,11 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-    - uses: actions/checkout@v1
+    - uses: actions/checkout@v4
 
-    - name: Install latest ${{ matrix.rust }} on ${{ matrix.os }}
-      uses: actions-rs/toolchain@v1
+    - name: Install ${{ matrix.rust }} on ${{ matrix.os }}
+      uses: dtolnay/rust-toolchain@master
       with:
-        profile: minimal
         toolchain: ${{ matrix.rust }}
         components: rustfmt, clippy
 

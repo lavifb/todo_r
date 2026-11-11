@@ -1,9 +1,10 @@
 // Module for deleting TODO comments from files
 
-use failure::Error;
+use anyhow::Error;
 use log::debug;
-use std::fs::{rename, File};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
+use std::path::Path;
 
 use crate::errors::TodoRError;
 use crate::todo::TodoFile;
@@ -11,28 +12,19 @@ use crate::todo::TodoFile;
 pub fn remove_todo_by_index(todo_file: &mut TodoFile, ind: usize) -> Result<(), Error> {
     assert!(ind < todo_file.todos.len());
 
-    let old_file = File::open(&todo_file.filepath)?;
-    let temp_filepath = todo_file.filepath.with_extension("tmp");
-    let temp_file = File::create(&temp_filepath)?;
-
-    let mut file_reader = BufReader::new(old_file);
-    let mut file_writer = BufWriter::new(temp_file);
-
-    let todo_line = todo_file.todos.remove(ind).line;
+    let todo_line = todo_file.todos[ind].line;
 
     debug!(
         "removing content in `{}` on line {}",
         todo_file.filepath.display(),
         todo_line
     );
-    copy_except_line(&mut file_reader, &mut file_writer, todo_line)?;
+    remove_line_in_place(&todo_file.filepath, todo_line)?;
 
+    todo_file.todos.remove(ind);
     for todo in &mut todo_file.todos[ind..] {
         todo.line -= 1;
     }
-
-    // replace old file with temp file
-    rename(temp_filepath, &todo_file.filepath)?;
 
     Ok(())
 }
@@ -59,22 +51,12 @@ pub fn remove_todo_by_line(todo_file: &mut TodoFile, line: usize) -> Result<(), 
 
         del_index = i;
 
-        let old_file = File::open(&todo_file.filepath)?;
-        let temp_filepath = todo_file.filepath.with_extension("tmp");
-        let temp_file = File::create(&temp_filepath)?;
-
-        let mut file_reader = BufReader::new(old_file);
-        let mut file_writer = BufWriter::new(temp_file);
-
         debug!(
             "removing content in `{}` on line {}",
             todo_file.filepath.display(),
             line
         );
-        copy_except_line(&mut file_reader, &mut file_writer, line)?;
-
-        // replace old file with temp file
-        rename(temp_filepath, &todo_file.filepath)?;
+        remove_line_in_place(&todo_file.filepath, line)?;
 
         for (_, todo) in todos {
             todo.line -= 1;
@@ -86,53 +68,91 @@ pub fn remove_todo_by_line(todo_file: &mut TodoFile, line: usize) -> Result<(), 
     Ok(())
 }
 
-fn copy_except_line<B, W>(orig: &mut B, copy: &mut W, line_number: usize) -> Result<(), Error>
-where
-    B: BufRead,
-    W: Write,
-{
-    let orig_lines = orig.lines();
-    let mut line_skip_iter = orig_lines
-        .enumerate()
-        .filter(|&(i, _)| i != line_number - 1)
-        .map(|(_, l)| l);
+/// Removes line `line_number` (1-based) from the file at `path`, editing the
+/// file in place while streaming through it.
+///
+/// Editing the original file (rather than writing a new one and renaming it
+/// over the original) keeps its permissions, owner, hard links, extended
+/// attributes, and any symlinks pointing to it. Lines are raw bytes, so each
+/// line keeps its own ending (`\n` or `\r\n`), and whether the file ends with
+/// a newline is preserved.
+///
+/// The file is opened twice, with one handle reading and one writing. Lines
+/// before the removed one are only read. Everything after it is then copied
+/// back by the length of the removed line, and the file is truncated. Because
+/// the file only shrinks, the write position always trails the read position,
+/// so unread data is never overwritten. Memory use does not depend on the file
+/// size. This is not atomic: if writing fails part way, the file can be left
+/// partially rewritten.
+fn remove_line_in_place(path: &Path, line_number: usize) -> Result<(), Error> {
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut writer = OpenOptions::new().write(true).open(path)?;
 
-    // First line needs no '\n' char
-    {
-        let first_line = match line_skip_iter.next() {
-            Some(first_line) => first_line?,
-            None => return Ok(()), // Input is empty
-        };
+    let mut line = Vec::new();
+    let mut line_start: u64 = 0;
+    let mut prev_ending_len: u64 = 0;
+    let mut curr_line = 0;
 
-        copy.write_all(&first_line.into_bytes())?;
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            // Line out of range: nothing to change.
+            return Ok(());
+        }
+        curr_line += 1;
+
+        if curr_line == line_number {
+            break;
+        }
+
+        line_start += line.len() as u64;
+        prev_ending_len = line_ending_len(&line);
     }
 
-    // iterate skipping the line with the TODO
-    for line in line_skip_iter {
-        let l: String = line?;
-        copy.write_all(b"\n")?;
-        copy.write_all(&l.into_bytes())?;
-    }
+    let new_len = if line.ends_with(b"\n") {
+        // Shift everything after the removed line back to where it started.
+        writer.seek(SeekFrom::Start(line_start))?;
+        let copied = io::copy(&mut reader, &mut writer)?;
+        line_start + copied
+    } else {
+        // Removing the last line, which has no ending: the line before it
+        // becomes the last line, so it should not have one either.
+        line_start - prev_ending_len
+    };
+
+    drop(reader);
+    writer.set_len(new_len)?;
+    writer.sync_all()?;
 
     Ok(())
+}
+
+/// Length in bytes of the line ending at the end of `line`.
+fn line_ending_len(line: &[u8]) -> u64 {
+    if line.ends_with(b"\r\n") {
+        2
+    } else if line.ends_with(b"\n") {
+        1
+    } else {
+        0
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::fs;
 
+    /// Writes `orig_text` to a temp file, removes `todo_line`, and checks the
+    /// file then contains `expected_out_text`.
     fn assert_copy(orig_text: &str, expected_out_text: &str, todo_line: usize) {
-        let mut out_buf: Cursor<Vec<u8>> = Cursor::new(Vec::new());
-        let mut in_buf = Cursor::new(orig_text);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        fs::write(&file, orig_text).unwrap();
 
-        copy_except_line(&mut in_buf, &mut out_buf, todo_line).unwrap();
+        remove_line_in_place(&file, todo_line).unwrap();
 
-        let out_bytes = out_buf.into_inner();
-        assert_eq!(
-            expected_out_text.to_string(),
-            String::from_utf8(out_bytes).unwrap()
-        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected_out_text);
     }
 
     #[test]
@@ -210,5 +230,172 @@ other.stuff()
 // another comment";
 
         assert_copy(orig_text, expected_out_text, todo_line);
+    }
+
+    #[test]
+    fn test_keeps_trailing_newline() {
+        assert_copy("a\n// item\nb\n", "a\nb\n", 2);
+    }
+
+    #[test]
+    fn test_remove_last_line_with_trailing_newline() {
+        assert_copy("a\nb\n// item\n", "a\nb\n", 3);
+    }
+
+    #[test]
+    fn test_keeps_crlf_endings() {
+        assert_copy("a\r\n// item\r\nb\r\n", "a\r\nb\r\n", 2);
+    }
+
+    #[test]
+    fn test_remove_unterminated_last_line_crlf() {
+        assert_copy("a\r\nb\r\n// item", "a\r\nb", 3);
+    }
+
+    #[test]
+    fn test_keeps_mixed_endings() {
+        assert_copy("a\r\n// item\nb\nc\r\n", "a\r\nb\nc\r\n", 2);
+    }
+
+    #[test]
+    fn test_remove_only_line() {
+        assert_copy("// item\n", "", 1);
+        assert_copy("// item", "", 1);
+    }
+
+    #[test]
+    fn test_empty_input() {
+        assert_copy("", "", 1);
+    }
+
+    /// Lists the names of the entries in `dir`, sorted.
+    fn dir_entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn test_in_place_leaves_no_extra_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("foo.rs");
+        fs::write(&file, "a\n// item\nb\n").unwrap();
+
+        remove_line_in_place(&file, 2).unwrap();
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a\nb\n");
+        assert_eq!(dir_entries(dir.path()), ["foo.rs"]);
+    }
+
+    #[test]
+    fn test_in_place_keeps_existing_tmp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("foo.rs");
+        let tmp = dir.path().join("foo.tmp");
+        fs::write(&file, "a\n// item\n").unwrap();
+        fs::write(&tmp, "keep me").unwrap();
+
+        remove_line_in_place(&file, 2).unwrap();
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a\n");
+        assert_eq!(fs::read_to_string(&tmp).unwrap(), "keep me");
+    }
+
+    #[test]
+    fn test_in_place_missing_file_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(remove_line_in_place(&dir.path().join("missing.rs"), 1).is_err());
+        assert!(dir_entries(dir.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_in_place_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("script.sh");
+        fs::write(&file, "#!/bin/sh\n# item\necho hi\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+
+        remove_line_in_place(&file, 2).unwrap();
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "#!/bin/sh\necho hi\n");
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_in_place_through_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real.rs");
+        let link = dir.path().join("link.rs");
+        fs::write(&target, "a\n// item\n").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        remove_line_in_place(&link, 2).unwrap();
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "a\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_in_place_keeps_hard_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        let other = dir.path().join("b.rs");
+        fs::write(&file, "a\n// item\nb\n").unwrap();
+        fs::hard_link(&file, &other).unwrap();
+
+        remove_line_in_place(&file, 2).unwrap();
+
+        assert_eq!(fs::read_to_string(&other).unwrap(), "a\nb\n");
+    }
+
+    #[test]
+    fn test_in_place_unterminated_last_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        fs::write(&file, "a\r\nb\r\n// item").unwrap();
+
+        remove_line_in_place(&file, 3).unwrap();
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a\r\nb");
+    }
+
+    #[test]
+    fn test_in_place_line_out_of_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        fs::write(&file, "a\nb\n").unwrap();
+
+        remove_line_in_place(&file, 5).unwrap();
+
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a\nb\n");
+    }
+
+    #[test]
+    fn test_in_place_large_file() {
+        // Much bigger than the read buffer, so reads and writes interleave.
+        let lines: Vec<String> = (1..=200_000)
+            .map(|i| format!("line {i} {}\n", "x".repeat(i % 50)))
+            .collect();
+        let orig = lines.concat();
+
+        for remove in [1, 2, 99_999, 200_000] {
+            let mut expected_lines = lines.clone();
+            expected_lines.remove(remove - 1);
+            assert_copy(&orig, &expected_lines.concat(), remove);
+        }
     }
 }

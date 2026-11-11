@@ -1,20 +1,18 @@
 // Module for holding Todo types.
 
-use failure::Error;
-use lazy_static::lazy_static;
+use anyhow::Error;
 use regex::Regex;
-use serde::ser::{SerializeSeq, SerializeStruct, Serializer};
 use serde::Serialize;
+use serde::ser::{SerializeSeq, SerializeStruct, Serializer};
 use std::borrow::Cow;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use crate::display::TodoRStyles;
 
-lazy_static! {
-    static ref USER_REGEX: Regex = Regex::new(r"(@\S+)").unwrap();
-}
+static USER_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(@\S+)").unwrap());
 
 /// A struct holding the TODO and all the needed meta-information for it.
 #[derive(Debug, Clone)]
@@ -51,7 +49,7 @@ impl Todo {
                 .paint(format!("line {:<5}", self.line)),
             styles
                 .tag_style(&self.tag)
-                .paint(format!("{:w$}", &self.tag, w = tag_width)),
+                .paint(format!("{:w$}", self.tag, w = tag_width)),
             format!("{:w$}", "", w = 5 - tag_width),
             styles.content_style.paint(content_out),
         )
@@ -78,7 +76,7 @@ impl Todo {
                 .paint(format!("line {:<5}", self.line)),
             styles
                 .tag_style(&self.tag)
-                .paint(format!("{:w$}", &self.tag, w = tag_width)),
+                .paint(format!("{:w$}", self.tag, w = tag_width)),
             format!("{:w$}", "", w = 5 - tag_width),
             styles.content_style.paint(content_out),
         )?;

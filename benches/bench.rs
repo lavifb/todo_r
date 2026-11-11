@@ -1,6 +1,6 @@
 // Benchmarking for todor
 
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::path::Path;
 use todo_r::TodoRBuilder;
 

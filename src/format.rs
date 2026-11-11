@@ -1,13 +1,13 @@
 // Module for printing TODOs in various formats
 
 use crate::TodoR;
-use failure::Error;
+use anyhow::Error;
 use fnv::FnvHashMap;
 use serde_json;
 use std::fmt::Write as StringWrite;
 use std::io::{self, Write};
 
-use crate::display::{write_file_todos, TodoRStyles};
+use crate::display::{TodoRStyles, write_file_todos};
 
 // MAYB: add more output formats
 /// Enum holding the different supported output formats.
@@ -142,7 +142,7 @@ impl TodoR {
         let styles = TodoRStyles::no_style();
 
         for todo_file in &self.todo_files {
-            write_file_todos(out_buffer, &todo_file, &styles)?;
+            write_file_todos(out_buffer, todo_file, &styles)?;
         }
 
         Ok(())

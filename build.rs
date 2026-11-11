@@ -1,10 +1,12 @@
-use clap::Shell;
+use clap_complete::{Shell, generate_to};
 use std::env;
 use std::fs;
 
 include!("src/bin/todor/clap_app.rs");
 
 fn main() {
+    println!("cargo:rerun-if-changed=src/bin/todor/clap_app.rs");
+
     let outdir = match env::var_os("OUT_DIR") {
         Some(outdir) => outdir,
         None => {
@@ -16,8 +18,7 @@ fn main() {
     fs::create_dir_all(&outdir).unwrap();
 
     let mut app = build_cli();
-    app.gen_completions("todor", Shell::Bash, &outdir);
-    app.gen_completions("todor", Shell::Zsh, &outdir);
-    app.gen_completions("todor", Shell::Fish, &outdir);
-    app.gen_completions("todor", Shell::PowerShell, &outdir);
+    for shell in [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::PowerShell] {
+        generate_to(shell, &mut app, "todor", &outdir).unwrap();
+    }
 }

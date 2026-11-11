@@ -1,20 +1,20 @@
-use ansi_term::Color::Red;
+use anyhow::Error;
 use dialoguer::Select;
-use failure::Error;
 use log::warn;
+use nu_ansi_term::Color::Red;
 use std::path::Path;
 
 use todo_r::TodoR;
 
 pub fn run_delete(todor: &mut TodoR) -> Result<(), Error> {
     loop {
-        let file_selection = match select_file(&todor) {
+        let file_selection = match select_file(todor) {
             Some(file_selection) => file_selection,
             None => return Ok(()),
         };
 
         let filepath = Path::new(&file_selection);
-        let selected_todo = select_todo(&todor, filepath)?;
+        let selected_todo = select_todo(todor, filepath)?;
 
         let todo_ind = match selected_todo {
             Some(todo_ind) => todo_ind,
@@ -34,13 +34,12 @@ fn select_file(todor: &TodoR) -> Option<String> {
     tracked_files.push(&option_quit);
     // IMPR: Cache tracked_files for when you go back
 
-    let mut file_selector = Select::new();
-    file_selector
+    let file_ind = Select::new()
         .with_prompt("Pick a file to delete comment")
         .items(&tracked_files)
-        .default(0);
-
-    let file_ind = file_selector.interact().unwrap();
+        .default(0)
+        .interact()
+        .unwrap();
     if file_ind + 1 == tracked_files.len() {
         return None;
     }
@@ -60,13 +59,12 @@ fn select_todo(todor: &TodoR, filepath: &Path) -> Result<Option<usize>, Error> {
     let mut todos_items: Vec<&str> = todos_lines.collect();
     todos_items.push(&option_back);
 
-    let mut todo_selector = Select::new();
-    todo_selector
+    let todo_ind = Select::new()
         .with_prompt(styled_filename)
         .items(&todos_items)
-        .default(0);
-
-    let todo_ind = todo_selector.interact().unwrap();
+        .default(0)
+        .interact()
+        .unwrap();
     if todo_ind + 1 == todos_items.len() {
         return Ok(None);
     }

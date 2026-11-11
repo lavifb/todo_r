@@ -1,8 +1,8 @@
 use crate::display::TodoRStyles;
-use ansi_term::Color;
-use ansi_term::Style;
-use failure::Error;
+use anyhow::Error;
 use fnv::FnvHashMap;
+use nu_ansi_term::Color;
+use nu_ansi_term::Style;
 use serde::Deserialize;
 
 use crate::comments::{CommentType, CommentTypes};
@@ -32,7 +32,7 @@ enum StyleConfig {
 }
 
 impl StyleConfig {
-    /// Converts StyleConfig into ansi_term::Style type
+    /// Converts StyleConfig into nu_ansi_term::Style type
     pub fn into_style(self) -> Result<Style, Error> {
         let style = match self {
             StyleConfig::Named(s) => {
@@ -147,10 +147,13 @@ impl StylesConfig {
 /// TodoR configuration settings as read from the config file
 #[derive(Debug, Default, Clone, Deserialize)]
 pub(crate) struct TodoRConfigFileSerial {
+    // Accepted in config files but not currently used.
+    #[allow(dead_code)]
     #[serde(default)]
     pub verbose: bool,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[allow(dead_code)]
     #[serde(default)]
     pub ignore: Vec<String>,
     #[serde(default)]

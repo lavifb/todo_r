@@ -1,5 +1,5 @@
+use anyhow::{Error, anyhow as format_err};
 use config::FileFormat;
-use failure::{format_err, Error};
 use ignore::overrides::OverrideBuilder;
 use ignore::{Walk, WalkBuilder};
 use log::{debug, info};
@@ -29,7 +29,7 @@ pub fn build_walker(
     for abs_path in curr_dir.ancestors() {
         // ignore previous directory to not get repeated equivalent paths
         let ignore_string = get_ignore_string(abs_path, &relative_path)?;
-        debug!("adding {} in walker override", &ignore_string);
+        debug!("adding {} in walker override", ignore_string);
         ignore_builder.add(&ignore_string).unwrap();
 
         // check for .todor
@@ -41,7 +41,7 @@ pub fn build_walker(
 
             // check for empty file before adding
             if todor_path.metadata().unwrap().len() > 2 {
-                todor_builder.add_config_file_with_format(todor_path, FileFormat::Hjson)?;
+                todor_builder.add_config_file_with_format(todor_path, FileFormat::Json5)?;
             }
             break;
         }

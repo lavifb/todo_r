@@ -8,8 +8,8 @@ use std::env;
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
+use anyhow::Error;
 use config::FileFormat;
-use failure::Error;
 use log::info;
 
 use todo_r::TodoRBuilder;
@@ -31,7 +31,7 @@ pub fn load_global_config(builder: &mut TodoRBuilder) -> Result<(), Error> {
         );
         if global_config.exists() && global_config.metadata().unwrap().len() > 2 {
             info!("adding global config file...");
-            builder.add_config_file_with_format(global_config, FileFormat::Hjson)?;
+            builder.add_config_file_with_format(global_config, FileFormat::Json5)?;
         }
     }
 
